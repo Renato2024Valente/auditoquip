@@ -1,6 +1,6 @@
 {
   "name": "auditaequip-bicudo-mongodb",
-  "version": "2.2.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Inventário e contagem física de equipamentos escolares com Node.js e MongoDB",
   "main": "server.js",
@@ -20,7 +20,6 @@
     "express-rate-limit": "^7.5.1",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
-    "mongodb": "^7.6.0",
     "mongoose": "^8.18.0"
   }
 }

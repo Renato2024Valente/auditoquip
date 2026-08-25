@@ -33,8 +33,7 @@ if not exist ".env" (
 
 echo.
 echo O arquivo de configuração será aberto.
-echo Confira ADMIN_EMAIL e GESTOR_EMAIL.
-echo Troque ADMIN_PASSWORD e GESTOR_PASSWORD antes de continuar.
+echo Confira ADMIN_EMAIL e troque ADMIN_PASSWORD antes de continuar.
 echo Salve e feche o Bloco de Notas.
 echo.
 start /wait notepad ".env"

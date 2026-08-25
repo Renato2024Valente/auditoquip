@@ -30,13 +30,6 @@ As quantidades esperadas começam em zero. Depois do login, abra **Inventário**
 - Esperado, encontrado, faltando, sobrando, danificado e em manutenção.
 - Contagens em andamento ou concluídas.
 - Relatório detalhado para imprimir ou salvar em PDF.
-- Assinatura eletrônica desenhada com mouse ou dedo, com nome, data e hora.
-- Selo ilustrado **Carrinho auditado** no relatório assinado.
-- Remoção automática da assinatura se a contagem for editada, exigindo nova confirmação.
-- Acesso separado e somente para consulta do perfil **Gestor**.
-- Confirmação automática quando o gestor abre um relatório, com nome, data, hora e quantidade de visualizações.
-- Aviso no painel do auditor e atualização automática a cada 15 segundos.
-- Impressão A4 ajustada, sem barra horizontal ou colunas cortadas.
 - Exportação do inventário em CSV para Excel.
 - Backup geral em JSON.
 - Histórico de criação, edição e exclusão.
@@ -77,22 +70,12 @@ http://localhost:3000
 
 Login inicial, caso não tenha alterado o `.env`:
 
-- Auditor/administrador: `admin@escola.local` / `Admin@123`
-- Gestor: `gestor@escola.local` / `Gestor@123`
+- E-mail: `admin@escola.local`
+- Senha: `Admin@123`
 
-Depois altere as duas senhas em **Configurações**, entrando separadamente em cada conta.
+Depois altere a senha em **Configurações**.
 
-## Confirmação automática da gestão
-
-1. O auditor conclui e assina a contagem com a conta de administrador/auditor.
-2. O gestor entra em outro computador, outro navegador ou janela anônima usando a conta `GESTOR`.
-3. O gestor abre **Auditorias** e clica em **Relatório**.
-4. O MongoDB registra automaticamente quem abriu, a data, a hora e quantas vezes o relatório foi visualizado.
-5. Em até 15 segundos, o auditor recebe um aviso verde no próprio painel.
-
-O gestor não pode editar nem excluir inventário e contagens. Se uma contagem assinada ou já visualizada for editada, as confirmações antigas são removidas e uma nova assinatura e visualização serão exigidas.
-
-Se esquecer a senha, execute `REDEFINIR_ADMIN.bat` ou `REDEFINIR_GESTOR.bat`. Eles usam os dados do arquivo `.env` sem apagar equipamentos nem contagens.
+Se esquecer a senha, execute `REDEFINIR_ADMIN.bat`. Ele redefinirá o administrador usando `ADMIN_EMAIL` e `ADMIN_PASSWORD` do arquivo `.env`, sem apagar equipamentos nem contagens.
 
 ## Testar o MongoDB
 

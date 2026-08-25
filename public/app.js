@@ -18,10 +18,6 @@ let groups = [];
 let counts = [];
 let activities = [];
 let currentCountSnapshot = null;
-let currentReportCount = null;
-let hasSignatureStroke = false;
-let knownReceiptKeys = new Set();
-let receiptPollingStarted = false;
 
 async function api(url, options = {}, autoLogout = true) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
@@ -54,39 +50,6 @@ function badge(value) {
         ? 'orange'
         : '';
   return `<span class="badge ${css}">${esc(normalized.replaceAll('_', ' '))}</span>`;
-}
-
-function cartSealSvg() {
-  return '<svg viewBox="0 0 180 220" role="img" aria-label="Carrinho de notebooks"><rect x="35" y="20" width="110" height="160" rx="12" fill="none" stroke="currentColor" stroke-width="7"/><path d="M48 62h84M48 103h84M48 144h84" fill="none" stroke="currentColor" stroke-width="6"/><rect x="57" y="36" width="28" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="4"/><rect x="96" y="36" width="28" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="4"/><rect x="57" y="76" width="28" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="4"/><rect x="96" y="76" width="28" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="4"/><rect x="57" y="117" width="28" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="4"/><rect x="96" y="117" width="28" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="4"/><circle cx="58" cy="195" r="13" fill="none" stroke="currentColor" stroke-width="7"/><circle cx="122" cy="195" r="13" fill="none" stroke="currentColor" stroke-width="7"/></svg>';
-}
-
-function latestManagerView(count) {
-  return [...(count.managerViews || [])].sort((a, b) => new Date(b.lastViewedAt) - new Date(a.lastViewedAt))[0] || null;
-}
-
-function ownedViewReceipts(list = counts) {
-  if (!user) return [];
-  return list
-    .filter((count) => String(count.auditor) === String(user.id))
-    .flatMap((count) => (count.managerViews || []).map((view) => ({ count, view })))
-    .sort((a, b) => new Date(b.view.lastViewedAt) - new Date(a.view.lastViewedAt));
-}
-
-function receiptKey(item) {
-  return `${item.count._id}:${item.view.viewer}:${item.view.lastViewedAt}`;
-}
-
-function renderViewNotifications(remember = false) {
-  const element = $('#viewNotifications');
-  const receipts = ownedViewReceipts();
-  if (!receipts.length) {
-    element.classList.add('hidden');
-    element.innerHTML = '';
-  } else {
-    element.classList.remove('hidden');
-    element.innerHTML = `<div class="view-notification-head"><div><b>✓ A gestão visualizou sua auditoria</b><small>Confirmações registradas automaticamente</small></div><span>${receipts.length}</span></div>${receipts.slice(0, 5).map(({ count, view }) => `<div class="view-notification-row"><div><b>${esc(view.viewerName)}</b> abriu “${esc(count.title)}”</div><small>${formatDate(view.lastViewedAt, true)}${number(view.viewCount) > 1 ? ` • ${number(view.viewCount)} visualizações` : ''}</small></div>`).join('')}`;
-  }
-  if (remember) knownReceiptKeys = new Set(receipts.map(receiptKey));
 }
 
 function logout() {
@@ -151,23 +114,9 @@ async function openApp() {
     $('#userName').textContent = user.name;
     $('#userRole').textContent = user.role;
     $('#countAuditor').value = user.name;
-    document.body.dataset.role = user.role;
-    const managerMode = user.role === 'GESTOR';
-    const adminMode = user.role === 'ADMIN';
-    $('#quickCount').classList.toggle('hidden', managerMode);
-    $('#newCount').classList.toggle('hidden', managerMode);
-    $('nav button[data-page="count"]').classList.toggle('hidden', managerMode);
-    $('#addGroup').classList.toggle('hidden', !adminMode);
-    $('#addLocation').classList.toggle('hidden', !adminMode);
-    $('#downloadBackup').classList.toggle('hidden', !adminMode);
-    $('#managerAccess').classList.toggle('hidden', !adminMode);
     $('#login').classList.add('hidden');
     $('#app').classList.remove('hidden');
     await loadCore();
-    if (!receiptPollingStarted) {
-      receiptPollingStarted = true;
-      setInterval(refreshViewReceipts, 15000);
-    }
   } catch (error) {
     toast(error.message, true);
   }
@@ -185,25 +134,6 @@ async function loadCore() {
   renderGroups();
   renderCounts();
   renderLocations();
-  renderViewNotifications(true);
-}
-
-async function refreshViewReceipts() {
-  if (!token || !user) return;
-  try {
-    const nextCounts = await api('/counts');
-    const nextReceipts = ownedViewReceipts(nextCounts);
-    const newReceipts = nextReceipts.filter((item) => !knownReceiptKeys.has(receiptKey(item)));
-    counts = nextCounts;
-    renderCounts();
-    renderViewNotifications(true);
-    if (newReceipts.length) {
-      const latest = newReceipts[0];
-      toast(`${latest.view.viewerName} abriu e visualizou a auditoria “${latest.count.title}”.`);
-    }
-  } catch {
-    // A próxima verificação automática tentará novamente.
-  }
 }
 
 function fillLocationSelects() {
@@ -242,7 +172,7 @@ function filteredGroups() {
 
 function renderGroups() {
   const list = filteredGroups();
-  $('#groupRows').innerHTML = list.map((group) => `<tr><td><b>${esc(group.code)}</b><br><small>${esc(group.category)}</small></td><td><b>${esc(group.name)}</b><br><small>${esc([group.brand, group.model].filter(Boolean).join(' ') || '—')}</small></td><td><b>${esc(groupLocationName(group))}</b><br><small>${esc(group.container || 'Sem carrinho informado')}</small></td><td><b>${number(group.expectedQty)}</b></td><td>${badge(group.status)}</td><td class="no-print">${user?.role === 'ADMIN' ? `<div class="actions"><button class="action" data-edit-group="${group._id}" title="Editar">✎</button><button class="action delete" data-delete-group="${group._id}" title="Excluir">⌫</button></div>` : '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Nenhum grupo encontrado.</td></tr>';
+  $('#groupRows').innerHTML = list.map((group) => `<tr><td><b>${esc(group.code)}</b><br><small>${esc(group.category)}</small></td><td><b>${esc(group.name)}</b><br><small>${esc([group.brand, group.model].filter(Boolean).join(' ') || '—')}</small></td><td><b>${esc(groupLocationName(group))}</b><br><small>${esc(group.container || 'Sem carrinho informado')}</small></td><td><b>${number(group.expectedQty)}</b></td><td>${badge(group.status)}</td><td class="no-print"><div class="actions"><button class="action" data-edit-group="${group._id}" title="Editar">✎</button><button class="action delete" data-delete-group="${group._id}" title="Excluir">⌫</button></div></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Nenhum grupo encontrado.</td></tr>';
   $$('[data-edit-group]').forEach((button) => { button.onclick = () => openGroup(groups.find((group) => group._id === button.dataset.editGroup)); });
   $$('[data-delete-group]').forEach((button) => { button.onclick = () => deleteGroup(button.dataset.deleteGroup); });
 }
@@ -307,7 +237,7 @@ function locationGroupCount(id) {
 function renderLocations() {
   $('#locationCards').innerHTML = locations.map((location) => {
     const total = locationGroupCount(location._id);
-    return `<div class="location-card"><h3>${esc(location.name)}</h3><p>${esc(location.description || location.type)}</p><footer><span class="location-count">${total.expected} equipamento(s) • ${total.groups} grupo(s)</span>${user?.role === 'ADMIN' ? `<div class="actions no-print"><button class="action" data-edit-location="${location._id}">✎</button><button class="action delete" data-delete-location="${location._id}">⌫</button></div>` : ''}</footer></div>`;
+    return `<div class="location-card"><h3>${esc(location.name)}</h3><p>${esc(location.description || location.type)}</p><footer><span class="location-count">${total.expected} equipamento(s) • ${total.groups} grupo(s)</span><div class="actions no-print"><button class="action" data-edit-location="${location._id}">✎</button><button class="action delete" data-delete-location="${location._id}">⌫</button></div></footer></div>`;
   }).join('') || '<div class="empty">Nenhuma área cadastrada.</div>';
   $$('[data-edit-location]').forEach((button) => { button.onclick = () => openLocation(locations.find((location) => location._id === button.dataset.editLocation)); });
   $$('[data-delete-location]').forEach((button) => { button.onclick = () => deleteLocation(button.dataset.deleteLocation); });
@@ -448,28 +378,8 @@ function filteredCounts() {
 
 function renderCounts() {
   const list = filteredCounts();
-  $('#auditList').innerHTML = list.map((item) => {
-    const viewed = latestManagerView(item);
-    const viewReceipt = viewed
-      ? `<div class="manager-receipt">✓ <b>${esc(viewed.viewerName)}</b> abriu e visualizou<br><small>${formatDate(viewed.lastViewedAt, true)}${number(viewed.viewCount) > 1 ? ` • ${number(viewed.viewCount)} vezes` : ''}</small></div>`
-      : item.status === 'CONCLUIDA' && user?.role !== 'GESTOR'
-        ? '<div class="manager-pending">◷ Aguardando visualização da gestão</div>'
-        : '';
-    const editButton = user?.role !== 'GESTOR' ? `<button class="action" data-edit-count="${item._id}" title="Editar">✎</button>` : '';
-    const deleteButton = user?.role === 'ADMIN' ? `<button class="action delete" data-delete-count="${item._id}" title="Excluir">⌫</button>` : '';
-    return `<div class="audit-card">${badge(item.status)}${item.signature?.signedAt ? '<span class="signed-label">✓ ASSINADA</span>' : ''}<h3>${esc(item.title)}</h3><p>${esc(item.locationName)} • ${formatDate(item.date)}<br>Auditor: ${esc(item.auditorName)}</p><div class="audit-stats"><div><b>${number(item.totals?.expected)}</b><small>Esperado</small></div><div><b>${number(item.totals?.found)}</b><small>Encontrado</small></div><div><b class="${number(item.totals?.missing) ? 'difference bad' : 'difference ok'}">${number(item.totals?.missing)}</b><small>Faltando</small></div></div>${viewReceipt}<footer class="no-print"><button class="secondary" data-report="${item._id}">Relatório</button>${editButton}${deleteButton}</footer></div>`;
-  }).join('') || '<div class="empty">Nenhuma contagem encontrada.</div>';
-  $$('[data-report]').forEach((button) => {
-    button.onclick = async () => {
-      try {
-        const detail = await api(`/counts/${button.dataset.report}`);
-        counts = counts.map((item) => item._id === detail._id ? { ...item, managerViews: detail.managerViews } : item);
-        renderCounts();
-        renderViewNotifications();
-        openReport(detail);
-      } catch (error) { toast(error.message, true); }
-    };
-  });
+  $('#auditList').innerHTML = list.map((item) => `<div class="audit-card">${badge(item.status)}<h3>${esc(item.title)}</h3><p>${esc(item.locationName)} • ${formatDate(item.date)}<br>Auditor: ${esc(item.auditorName)}</p><div class="audit-stats"><div><b>${number(item.totals?.expected)}</b><small>Esperado</small></div><div><b>${number(item.totals?.found)}</b><small>Encontrado</small></div><div><b class="${number(item.totals?.missing) ? 'difference bad' : 'difference ok'}">${number(item.totals?.missing)}</b><small>Faltando</small></div></div><footer class="no-print"><button class="secondary" data-report="${item._id}">Relatório</button><button class="action" data-edit-count="${item._id}">✎</button><button class="action delete" data-delete-count="${item._id}">⌫</button></footer></div>`).join('') || '<div class="empty">Nenhuma contagem encontrada.</div>';
+  $$('[data-report]').forEach((button) => { button.onclick = () => openReport(counts.find((item) => item._id === button.dataset.report)); });
   $$('[data-edit-count]').forEach((button) => { button.onclick = () => startCount(counts.find((item) => item._id === button.dataset.editCount)); });
   $$('[data-delete-count]').forEach((button) => { button.onclick = () => deleteCount(button.dataset.deleteCount); });
 }
@@ -485,21 +395,8 @@ async function deleteCount(id) {
 
 function openReport(count) {
   if (!count) return;
-  currentReportCount = count;
   const totals = count.totals || {};
-  const signature = count.signature?.dataUrl
-    ? `<section class="signed-block"><div><img class="signature-image" src="${count.signature.dataUrl}" alt="Assinatura de ${esc(count.signature.signerName)}"><div class="signature-meta"><b>${esc(count.signature.signerName)}</b><small>Assinado eletronicamente em ${formatDate(count.signature.signedAt, true)}</small><small>Registro vinculado a esta contagem no MongoDB.</small></div></div><div class="signature-seal">${cartSealSvg()}<b>CARRINHO<br>AUDITADO</b></div></section>`
-    : '<section class="signature-pending"><b>Relatório ainda não assinado.</b><br><small>Aguardando assinatura do auditor responsável.</small></section>';
-  const managerView = latestManagerView(count);
-  const managerReceipt = managerView
-    ? `<section class="manager-proof"><div class="manager-proof-icon">✓</div><div><b>Visualizado pela gestão</b><p>${esc(managerView.viewerName)} abriu este relatório em ${formatDate(managerView.lastViewedAt, true)}.</p><small>Confirmação automática registrada no MongoDB${number(managerView.viewCount) > 1 ? ` • ${number(managerView.viewCount)} visualizações` : ''}.</small></div></section>`
-    : '<section class="manager-proof pending"><div class="manager-proof-icon">◷</div><div><b>Aguardando visualização da gestão</b><p>A confirmação aparecerá automaticamente quando um gestor abrir este relatório.</p></div></section>';
-  $('#reportContent').innerHTML = `<div class="report-title"><h2>${esc($('#schoolName').textContent)}</h2><h3>Relatório de Contagem Física de Equipamentos</h3></div><div class="report-meta"><div><b>Título:</b> ${esc(count.title)}</div><div><b>Data:</b> ${formatDate(count.date)}</div><div><b>Área:</b> ${esc(count.locationName)}</div><div><b>Auditor:</b> ${esc(count.auditorName)}</div><div><b>Status:</b> ${esc(count.status.replaceAll('_', ' '))}</div><div><b>Gerado em:</b> ${new Date().toLocaleString('pt-BR')}</div></div><div class="report-summary"><div><b>${number(totals.expected)}</b><small>Esperado</small></div><div><b>${number(totals.found)}</b><small>Encontrado</small></div><div><b>${number(totals.missing)}</b><small>Faltando</small></div><div><b>${number(totals.extra)}</b><small>Sobrando</small></div><div><b>${number(totals.damaged)}</b><small>Danificado</small></div><div><b>${number(totals.maintenance)}</b><small>Manutenção</small></div></div><table><thead><tr><th>Código/equipamento</th><th>Área/carrinho</th><th>Esperado</th><th>Encontrado</th><th>Falta/sobra</th><th>Danificado</th><th>Manutenção</th><th>Observação</th></tr></thead><tbody>${count.items.map((item) => { const diff = number(item.foundQty) - number(item.expectedQty); return `<tr><td><b>${esc(item.code)}</b><br><small>${esc(item.name)}</small></td><td>${esc(item.locationName)}<br><small>${esc(item.container || '—')}</small></td><td>${number(item.expectedQty)}</td><td>${number(item.foundQty)}</td><td>${diff > 0 ? '+' : ''}${diff}</td><td>${number(item.damagedQty)}</td><td>${number(item.maintenanceQty)}</td><td>${esc(item.observation || '—')}</td></tr>`; }).join('')}</tbody></table><p><b>Observações gerais:</b> ${esc(count.notes || 'Nenhuma.')}</p>${signature}`;
-  $('#reportContent table').classList.add('report-table');
-  $('#reportContent > p').classList.add('report-observations');
-  $('#reportContent').insertAdjacentHTML('beforeend', managerReceipt);
-  $('#signReport').hidden = count.status !== 'CONCLUIDA' || user?.role === 'GESTOR';
-  $('#signReport').textContent = count.signature?.dataUrl ? 'Assinar novamente' : 'Assinar digitalmente';
+  $('#reportContent').innerHTML = `<div class="report-title"><h2>${esc($('#schoolName').textContent)}</h2><h3>Relatório de Contagem Física de Equipamentos</h3></div><div class="report-meta"><div><b>Título:</b> ${esc(count.title)}</div><div><b>Data:</b> ${formatDate(count.date)}</div><div><b>Área:</b> ${esc(count.locationName)}</div><div><b>Auditor:</b> ${esc(count.auditorName)}</div><div><b>Status:</b> ${esc(count.status.replaceAll('_', ' '))}</div><div><b>Gerado em:</b> ${new Date().toLocaleString('pt-BR')}</div></div><div class="report-summary"><div><b>${number(totals.expected)}</b><small>Esperado</small></div><div><b>${number(totals.found)}</b><small>Encontrado</small></div><div><b>${number(totals.missing)}</b><small>Faltando</small></div><div><b>${number(totals.extra)}</b><small>Sobrando</small></div><div><b>${number(totals.damaged)}</b><small>Danificado</small></div><div><b>${number(totals.maintenance)}</b><small>Manutenção</small></div></div><table><thead><tr><th>Código/equipamento</th><th>Área/carrinho</th><th>Esperado</th><th>Encontrado</th><th>Falta/sobra</th><th>Danificado</th><th>Manutenção</th><th>Observação</th></tr></thead><tbody>${count.items.map((item) => { const diff = number(item.foundQty) - number(item.expectedQty); return `<tr><td><b>${esc(item.code)}</b><br><small>${esc(item.name)}</small></td><td>${esc(item.locationName)}<br><small>${esc(item.container || '—')}</small></td><td>${number(item.expectedQty)}</td><td>${number(item.foundQty)}</td><td>${diff > 0 ? '+' : ''}${diff}</td><td>${number(item.damagedQty)}</td><td>${number(item.maintenanceQty)}</td><td>${esc(item.observation || '—')}</td></tr>`; }).join('')}</tbody></table><p><b>Observações gerais:</b> ${esc(count.notes || 'Nenhuma.')}</p><div style="margin-top:55px;display:grid;grid-template-columns:1fr 1fr;gap:60px;text-align:center"><div style="border-top:1px solid;padding-top:7px">Assinatura do auditor</div><div style="border-top:1px solid;padding-top:7px">Responsável / gestão</div></div>`;
   document.body.classList.add('report-mode');
   $('#reportDialog').showModal();
 }
@@ -507,85 +404,6 @@ function openReport(count) {
 $('#closeReport').onclick = () => { $('#reportDialog').close(); document.body.classList.remove('report-mode'); };
 $('#printReport').onclick = () => window.print();
 $('#reportDialog').addEventListener('close', () => document.body.classList.remove('report-mode'));
-
-const signatureCanvas = $('#signatureCanvas');
-const signatureContext = signatureCanvas.getContext('2d');
-let drawingSignature = false;
-
-function clearSignatureCanvas() {
-  signatureContext.fillStyle = '#ffffff';
-  signatureContext.fillRect(0, 0, signatureCanvas.width, signatureCanvas.height);
-  signatureContext.strokeStyle = '#10253d';
-  signatureContext.lineWidth = 4;
-  signatureContext.lineCap = 'round';
-  signatureContext.lineJoin = 'round';
-  hasSignatureStroke = false;
-}
-
-function signaturePoint(event) {
-  const rect = signatureCanvas.getBoundingClientRect();
-  return {
-    x: (event.clientX - rect.left) * signatureCanvas.width / rect.width,
-    y: (event.clientY - rect.top) * signatureCanvas.height / rect.height
-  };
-}
-
-signatureCanvas.addEventListener('pointerdown', (event) => {
-  event.preventDefault();
-  drawingSignature = true;
-  signatureCanvas.setPointerCapture(event.pointerId);
-  const point = signaturePoint(event);
-  signatureContext.beginPath();
-  signatureContext.moveTo(point.x, point.y);
-});
-
-signatureCanvas.addEventListener('pointermove', (event) => {
-  if (!drawingSignature) return;
-  event.preventDefault();
-  const point = signaturePoint(event);
-  signatureContext.lineTo(point.x, point.y);
-  signatureContext.stroke();
-  hasSignatureStroke = true;
-});
-
-const stopSignature = (event) => {
-  if (!drawingSignature) return;
-  drawingSignature = false;
-  if (event?.pointerId !== undefined && signatureCanvas.hasPointerCapture(event.pointerId)) signatureCanvas.releasePointerCapture(event.pointerId);
-};
-signatureCanvas.addEventListener('pointerup', stopSignature);
-signatureCanvas.addEventListener('pointercancel', stopSignature);
-signatureCanvas.addEventListener('pointerleave', (event) => { if (event.buttons === 0) stopSignature(event); });
-
-$('#clearSignature').onclick = clearSignatureCanvas;
-
-$('#signReport').onclick = () => {
-  if (!currentReportCount || currentReportCount.status !== 'CONCLUIDA') return;
-  $('#signatureCountId').value = currentReportCount._id;
-  $('#signerName').value = currentReportCount.signature?.signerName || user.name;
-  clearSignatureCanvas();
-  $('#reportDialog').close();
-  document.body.classList.remove('report-mode');
-  $('#signatureDialog').showModal();
-};
-
-$('#signatureForm').onsubmit = async (event) => {
-  event.preventDefault();
-  if (!hasSignatureStroke) return toast('Desenhe a assinatura antes de confirmar.', true);
-  const id = $('#signatureCountId').value;
-  try {
-    const signed = await api(`/counts/${id}/signature`, {
-      method: 'PUT',
-      body: JSON.stringify({ signerName: $('#signerName').value, dataUrl: signatureCanvas.toDataURL('image/png') })
-    });
-    $('#signatureDialog').close();
-    toast('Relatório assinado com o selo de carrinho.');
-    await loadCore();
-    openReport(signed);
-  } catch (error) { toast(error.message, true); }
-};
-
-clearSignatureCanvas();
 
 async function loadActivities() {
   try {

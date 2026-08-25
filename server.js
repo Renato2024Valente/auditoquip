@@ -24,6 +24,7 @@ const app = express();
 const port = Number(process.env.PORT || 3000);
 const school = process.env.ESCOLA || 'EE Monsenhor Bicudo';
 const schemaOptions = { timestamps: true, versionKey: false };
+let databaseReady = false;
 
 app.disable('x-powered-by');
 app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
@@ -34,7 +35,7 @@ const userSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, maxlength: 120 },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true },
-  role: { type: String, enum: ['ADMIN', 'AUDITOR', 'GESTOR'], default: 'AUDITOR' },
+  role: { type: String, enum: ['ADMIN', 'AUDITOR'], default: 'AUDITOR' },
   active: { type: Boolean, default: true }
 }, schemaOptions);
 
@@ -73,25 +74,6 @@ const countItemSchema = new mongoose.Schema({
   observation: { type: String, maxlength: 500, default: '' }
 }, { _id: false });
 
-const signatureSchema = new mongoose.Schema({
-  dataUrl: { type: String, required: true },
-  signerName: { type: String, required: true, maxlength: 120 },
-  signedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-  signedAt: { type: Date, required: true, default: Date.now },
-  seal: { type: String, default: 'CARRINHO_AUDITADO' },
-  ip: { type: String, default: '' }
-}, { _id: false });
-
-const managerViewSchema = new mongoose.Schema({
-  viewer: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-  viewerName: { type: String, required: true, maxlength: 120 },
-  viewerEmail: { type: String, required: true, maxlength: 160 },
-  firstViewedAt: { type: Date, required: true, default: Date.now },
-  lastViewedAt: { type: Date, required: true, default: Date.now },
-  viewCount: { type: Number, min: 1, default: 1 },
-  ip: { type: String, default: '' }
-}, { _id: false });
-
 const countSessionSchema = new mongoose.Schema({
   title: { type: String, required: true, trim: true, maxlength: 160 },
   date: { type: Date, required: true, default: Date.now },
@@ -102,8 +84,6 @@ const countSessionSchema = new mongoose.Schema({
   status: { type: String, enum: ['EM_ANDAMENTO', 'CONCLUIDA'], default: 'EM_ANDAMENTO' },
   notes: { type: String, trim: true, maxlength: 1500, default: '' },
   items: { type: [countItemSchema], default: [] },
-  signature: { type: signatureSchema, default: null },
-  managerViews: { type: [managerViewSchema], default: [] },
   totals: {
     expected: { type: Number, default: 0 },
     found: { type: Number, default: 0 },
@@ -150,11 +130,6 @@ function admin(req, res, next) {
   next();
 }
 
-function auditor(req, res, next) {
-  if (!['ADMIN', 'AUDITOR'].includes(req.user.role)) return res.status(403).json({ error: 'O perfil Gestor possui acesso somente para consulta.' });
-  next();
-}
-
 async function registerActivity(req, action, entity, entityId, details = '') {
   try {
     await Activity.create({
@@ -179,12 +154,19 @@ const loginLimiter = rateLimit({
   message: { error: 'Muitas tentativas. Aguarde alguns minutos.' }
 });
 
-app.get('/api/health', asyncRoute(async (_req, res) => {
-  await mongoose.connection.db.admin().ping();
-  res.json({ ok: true, database: 'conectado', school });
-}));
+function healthResponse(_req, res) {
+  res.status(200).json({
+    ok: true,
+    server: 'online',
+    database: databaseReady ? 'conectado' : 'conectando',
+    school
+  });
+}
 
-app.get('/api/config', (_req, res) => res.json({ school, version: '2.2.0' }));
+app.get('/health', healthResponse);
+app.get('/api/health', healthResponse);
+
+app.get('/api/config', (_req, res) => res.json({ school, version: '2.0.0' }));
 
 app.post('/api/auth/login', loginLimiter, asyncRoute(async (req, res) => {
   const email = text(req.body.email, 160).toLowerCase();
@@ -290,70 +272,27 @@ app.delete('/api/groups/:id', auth, admin, asyncRoute(async (req, res) => {
 }));
 
 app.get('/api/counts', auth, asyncRoute(async (_req, res) => {
-  res.json(await CountSession.find().select('-signature.dataUrl').sort({ date: -1, createdAt: -1 }).limit(300).lean());
+  res.json(await CountSession.find().sort({ date: -1, createdAt: -1 }).limit(300).lean());
 }));
 
 app.get('/api/counts/:id', auth, asyncRoute(async (req, res) => {
-  const session = await CountSession.findById(req.params.id);
+  const session = await CountSession.findById(req.params.id).lean();
   if (!session) return res.status(404).json({ error: 'Contagem não encontrada.' });
-  if (req.user.role === 'GESTOR' && String(session.auditor) !== String(req.user.id)) {
-    const now = new Date();
-    const previous = session.managerViews.find((item) => String(item.viewer) === String(req.user.id));
-    if (previous) {
-      previous.lastViewedAt = now;
-      previous.viewCount += 1;
-      previous.ip = req.ip;
-    } else {
-      session.managerViews.push({
-        viewer: req.user.id,
-        viewerName: req.user.name,
-        viewerEmail: req.user.email,
-        firstViewedAt: now,
-        lastViewedAt: now,
-        viewCount: 1,
-        ip: req.ip
-      });
-    }
-    await session.save();
-    await registerActivity(req, 'VISUALIZAR', 'Contagem', session.id, `${session.title} - relatório aberto pela gestão`);
-  }
-  res.json(session.toObject());
+  res.json(session);
 }));
 
-app.post('/api/counts', auth, auditor, asyncRoute(async (req, res) => {
+app.post('/api/counts', auth, asyncRoute(async (req, res) => {
   const data = await normalizeCount(req.body, req.user);
   const session = await CountSession.create(data);
   await registerActivity(req, 'CRIAR', 'Contagem', session.id, `${session.title} - ${session.status}`);
   res.status(201).json(session);
 }));
 
-app.put('/api/counts/:id', auth, auditor, asyncRoute(async (req, res) => {
+app.put('/api/counts/:id', auth, asyncRoute(async (req, res) => {
   const data = await normalizeCount(req.body, req.user);
-  const session = await CountSession.findById(req.params.id);
+  const session = await CountSession.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true });
   if (!session) return res.status(404).json({ error: 'Contagem não encontrada.' });
-  const removedSignature = Boolean(session.signature?.dataUrl);
-  const removedViews = session.managerViews.length;
-  session.set(data);
-  if (removedSignature) session.signature = null;
-  if (removedViews) session.managerViews = [];
-  await session.save();
-  await registerActivity(req, 'EDITAR', 'Contagem', session.id, `${session.title} - ${session.status}${removedSignature ? ' - assinatura removida para nova validação' : ''}${removedViews ? ' - confirmação da gestão removida para nova visualização' : ''}`);
-  res.json(session);
-}));
-
-app.put('/api/counts/:id/signature', auth, auditor, asyncRoute(async (req, res) => {
-  const session = await CountSession.findById(req.params.id);
-  if (!session) return res.status(404).json({ error: 'Contagem não encontrada.' });
-  if (session.status !== 'CONCLUIDA') return res.status(409).json({ error: 'Conclua a contagem antes de assinar.' });
-  const dataUrl = String(req.body.dataUrl || '');
-  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) return res.status(400).json({ error: 'Assinatura inválida.' });
-  if (Buffer.byteLength(dataUrl, 'utf8') > 900000) return res.status(413).json({ error: 'A assinatura ficou muito grande. Limpe e tente novamente.' });
-  const signerName = text(req.body.signerName || req.user.name, 120);
-  if (!signerName) return res.status(400).json({ error: 'Informe o nome de quem está assinando.' });
-  session.signature = { dataUrl, signerName, signedBy: req.user.id, signedAt: new Date(), seal: 'CARRINHO_AUDITADO', ip: req.ip };
-  session.managerViews = [];
-  await session.save();
-  await registerActivity(req, 'ASSINAR', 'Contagem', session.id, `${session.title} - assinatura eletrônica com selo de carrinho`);
+  await registerActivity(req, 'EDITAR', 'Contagem', session.id, `${session.title} - ${session.status}`);
   res.json(session);
 }));
 
@@ -372,7 +311,7 @@ app.get('/api/backup', auth, admin, asyncRoute(async (_req, res) => {
   const [locations, groups, counts, activities] = await Promise.all([
     Location.find().lean(), EquipmentGroup.find().lean(), CountSession.find().lean(), Activity.find().lean()
   ]);
-  const backup = { application: 'AuditaEquip Bicudo', version: '2.2.0', generatedAt: new Date().toISOString(), school, locations, groups, counts, activities };
+  const backup = { application: 'AuditaEquip Bicudo', version: '2.0.0', generatedAt: new Date().toISOString(), school, locations, groups, counts, activities };
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="backup-auditaequip-${new Date().toISOString().slice(0, 10)}.json"`);
   res.send(JSON.stringify(backup, null, 2));
@@ -484,16 +423,6 @@ async function seedDatabase() {
     await User.create({ name: process.env.ADMIN_NAME || 'Administrador', email, passwordHash: await bcrypt.hash(process.env.ADMIN_PASSWORD, 12), role: 'ADMIN' });
     console.log(`Administrador inicial criado: ${email}`);
   }
-  const managerEmail = (process.env.GESTOR_EMAIL || 'gestor@escola.local').toLowerCase().trim();
-  if (!(await User.exists({ email: managerEmail }))) {
-    await User.create({
-      name: process.env.GESTOR_NAME || 'Gestor Escolar',
-      email: managerEmail,
-      passwordHash: await bcrypt.hash(process.env.GESTOR_PASSWORD || 'Gestor@123', 12),
-      role: 'GESTOR'
-    });
-    console.log(`Gestor inicial criado: ${managerEmail}`);
-  }
   for (const item of seedLocations) await Location.updateOne({ name: item.name }, { $setOnInsert: item }, { upsert: true });
   const locations = await Location.find({ name: { $in: seedLocations.map((item) => item.name) } }).lean();
   const locationMap = new Map(locations.map((item) => [item.name, item._id]));
@@ -503,17 +432,27 @@ async function seedDatabase() {
   }
 }
 
-async function start() {
-  await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 8000 });
-  await seedDatabase();
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`AuditaEquip disponível em http://localhost:${port}`);
+app.listen(port, '0.0.0.0', () => {
+  console.log(`AuditaEquip disponível na porta ${port}`);
+});
+
+async function connectDatabase() {
+  try {
+    await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 15000 });
+    await seedDatabase();
+    databaseReady = true;
     console.log(`Banco conectado: ${mongoose.connection.name}`);
-  });
+  } catch (error) {
+    databaseReady = false;
+    console.error('Falha ao conectar ao MongoDB:', error.message);
+    console.error('Nova tentativa em 10 segundos...');
+    setTimeout(connectDatabase, 10000);
+  }
 }
 
-start().catch((error) => {
-  console.error('Não foi possível iniciar o AuditaEquip:', error.message);
-  console.error('Verifique se o MongoDB está iniciado e se o arquivo .env está configurado.');
-  process.exit(1);
+mongoose.connection.on('disconnected', () => {
+  databaseReady = false;
+  console.error('MongoDB desconectado. Tentando reconectar...');
 });
+
+connectDatabase();
